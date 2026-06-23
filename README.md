@@ -29,7 +29,7 @@ To make it easy for you to get started with GitLab, here's a list of recommended
 
 ### Step 1: Retrieve Current Caller Identity  
 
-Use this to verify the current profile or role:  
+Use this to verify the current profile or role, this command is for developers who can only access the accounts through assume roles :  
 
 ```bash  
 
