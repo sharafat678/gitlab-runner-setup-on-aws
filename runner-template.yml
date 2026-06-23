@@ -1,0 +1,104 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CloudFormation template to create an EC2 instance with GitLab runner and security group
+
+Parameters:
+  Region:
+    Type: String
+    Default: cn-northwest-1
+    Description: The AWS region to deploy the resources.
+
+  InstanceType:
+    Type: String
+    Default: t2.medium
+    Description: EC2 instance type
+    AllowedValues:
+      - t2.micro
+      - t2.small
+      - t2.medium
+      - t3.medium
+      - t3.large
+
+  EC2Name:
+    Type: String
+    Default: GitLabRunnerInstance
+    Description: The name of the EC2 instance.
+
+  GitLabRunnerToken:
+    Type: String
+    Description: GitLab runner registration token
+    NoEcho: true
+#It will fecth the latest AMI-Linux 2023
+  LatestAmiId:
+    Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>'
+    Default: '/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64'
+
+Resources:
+
+  GitLabRunnerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for GitLab Runner EC2 instance with HTTPS access
+      VpcId: !ImportValue gov-vpc-VPCID
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: GitLabRunnerSG
+
+  GitLabRunnerInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref InstanceType
+      ImageId: !Ref LatestAmiId
+      IamInstanceProfile: gov-user-roles-sessionsmanager
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 50
+            VolumeType: gp3
+            DeleteOnTermination: true
+      NetworkInterfaces:
+        - AssociatePublicIpAddress: false
+          DeviceIndex: 0
+          SubnetId: !ImportValue gov-vpc-PrivateSubnet1AID
+          GroupSet:
+            - !Ref GitLabRunnerSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Ref EC2Name
+      UserData:
+        'Fn::Base64': !Sub |
+          #!/bin/bash
+          sudo yum update -y
+          sudo yum install -y ca-certificates curl gnupg2 lsb-release
+          sudo yum install docker -y
+          sudo systemctl start docker
+          sudo systemctl enable docker
+          sudo curl -L "https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.rpm.sh" | sudo bash
+          sudo curl -L --output /usr/local/bin/gitlab-runner https://gitlab-runner-downloads.s3.amazonaws.com/latest/binaries/gitlab-runner-linux-amd64
+          sudo chmod +x /usr/local/bin/gitlab-runner
+          sudo gitlab-runner install --user=ec2-user --working-directory=/home/ec2-user
+          sudo systemctl start gitlab-runner
+          sudo systemctl enable gitlab-runner   
+          sudo gitlab-runner register --non-interactive \
+            --url "https://gitlab.scania.com.cn/" \
+            --registration-token "${GitLabRunnerToken}" \
+            --executor "docker" \
+            --docker-image "public.ecr.aws/docker/library/docker:20.10" \
+            --description "docker-auto-scaling-runner" \
+            --tag-list "latest" \
+            --run-untagged="true" \
+            --locked="false" \
+            --access-level="not_protected"
+          sudo sed -i '/\[runners.docker\]/a\  helper_image = "public.ecr.aws/gitlab/gitlab-runner-helper:x86_64-v17.11.2"' /etc/gitlab-runner/config.toml
+          sudo systemctl restart gitlab-runner
+Outputs:
+  InstanceId:
+    Description: The instance ID of the GitLab Runner EC2 instance
+    Value: !Ref GitLabRunnerInstance
+  SecurityGroupId:
+    Description: The ID of the GitLab Runner Security Group
+    Value: !Ref GitLabRunnerSecurityGroup
